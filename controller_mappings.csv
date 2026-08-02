@@ -1,0 +1,34 @@
+control,mapped_action,input_type,hid_location,observed_values,notes
+A,composer.submit,Digital button,Byte 1,Mask 0x01,Send message; Command+Control+Option+S
+B,globalDictationHold,Digital button,Byte 1,Mask 0x02,Hold-to-dictate; Command+Control+Option+D key-down on press and key-up on release
+X,newTask,Digital button,Byte 1,Mask 0x08,New chat; default shortcut Command+N
+Y,newProjectlessTask,Digital button,Byte 1,Mask 0x10,New standalone chat; default shortcut Command+Alt+O
+L1,realtimeVoice.endCall,Digital button,Byte 1,Mask 0x40,LB alias; active voice session only; Command+Control+Option+E
+R1,activateApp:com.google.Chrome,Digital button,Byte 1,Mask 0x80,RB alias; Google Chrome bundle verified locally
+LT,realtimeVoice,Analog trigger,Byte 9; digital Byte 2 mask 0x01,Released 0x00; pressed 0xFF,Start realtime voice; Command+Option+I
+RT,,Analog trigger,Byte 8; digital Byte 2 mask 0x02,Released 0x00; pressed 0xFF,Detected; currently unmapped
+L3,openMostRecentPinnedTask,Digital button,Byte 2,Mask 0x20,Left-stick click; global pin-state and read-only recency lookup followed by a codex://threads deep link
+R3,clearFocusedCodexText,Digital button,Byte 2,Mask 0x40,Right-stick click; activate Codex then send Command+A and Delete; relies on composer focus
+L4,bringCodexToFront,Digital button,Byte 1,Mask 0x04,Activate macOS bundle com.openai.codex
+R4,activateApp:com.tinyspeck.slackmacgap,Digital button,Byte 1,Mask 0x20,Slack bundle verified locally
+Minus,unpinCurrentThread,Digital button,Byte 2,Mask 0x04,State-aware action using Codex global pinned-thread-ids; Codex exposes only toggleThreadPin
+Plus,pinCurrentThread,Digital button,Byte 2,Mask 0x08,State-aware action using Codex global pinned-thread-ids; Codex exposes only toggleThreadPin
+Chess-pattern button,,Digital button,Byte 2,Mask 0x10,Top center; measured
+Square,,Unavailable,No HID report,None,No report or visible LED change in DInput mode
+Star,,Unavailable,No HID report,None,No report or visible LED change in DInput mode
+D-pad Up,openPreviousProject,D-pad direction,Byte 3,Value 0x00,Open the most recent task in the previous project; skips projects with no task
+D-pad Up-Right,,D-pad direction,Byte 3,Value 0x01,Inferred from standard hat sequence
+D-pad Right,,D-pad direction,Byte 3,Value 0x02,Measured
+D-pad Down-Right,,D-pad direction,Byte 3,Value 0x03,Inferred from standard hat sequence
+D-pad Down,openNextProject,D-pad direction,Byte 3,Value 0x04,Open the most recent task in the next project; skips projects with no task
+D-pad Down-Left,,D-pad direction,Byte 3,Value 0x05,Inferred from standard hat sequence
+D-pad Left,,D-pad direction,Byte 3,Value 0x06,Measured
+D-pad Up-Left,,D-pad direction,Byte 3,Value 0x07,Inferred from standard hat sequence
+Left stick Up,openPreviousPinnedTask,Analog axis direction,Byte 5,Up 0x00; center 0x7F,Use a deadzone plus delayed key repeat; wraps in Codex pinned-thread order
+Left stick Down,openNextPinnedTask,Analog axis direction,Byte 5,Center 0x7F; down 0xFF,Use a deadzone plus delayed key repeat; wraps in Codex pinned-thread order
+Left stick Left,,Analog axis direction,Byte 4,Left 0x00; center 0x7F,Use a deadzone
+Left stick Right,,Analog axis direction,Byte 4,Center 0x7F; right 0xFF,Use a deadzone
+Right stick Up,scrollConversationUp,Analog axis direction,Byte 7,Up 0x00; center 0x7F,Repeated macOS pixel-scroll events; pointer must be over the conversation
+Right stick Down,scrollConversationDown,Analog axis direction,Byte 7,Center 0x7F; down 0xFF,Repeated macOS pixel-scroll events; pointer must be over the conversation
+Right stick Left,,Analog axis direction,Byte 6,Left 0x00; center 0x7F,Use a deadzone
+Right stick Right,,Analog axis direction,Byte 6,Center 0x7F; right 0xFF,Use a deadzone
