@@ -1,6 +1,6 @@
 # PROXY
 
-PROXY maps an 8BitDo Ultimate 2C Wired Controller to Codex and macOS actions.
+PROXY maps an [8BitDo Ultimate 2C Wired Controller](https://www.8bitdo.com/ultimate-2c-wired-controller/) to Codex and macOS actions.
 
 ## Remember
 
