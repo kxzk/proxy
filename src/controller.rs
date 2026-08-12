@@ -1,7 +1,7 @@
 const INPUT_REPORT_ID: u8 = 0x01;
 const INPUT_REPORT_LENGTH: usize = 10;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[repr(u16)]
 pub enum ControllerButton {
     A = 0x0001,
@@ -21,6 +21,21 @@ pub enum ControllerButton {
     R3 = 0x4000,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ButtonSet(u16);
+
+impl ButtonSet {
+    #[must_use]
+    pub const fn contains(self, button: ControllerButton) -> bool {
+        self.0 & button as u16 != 0
+    }
+
+    #[must_use]
+    pub const fn pressed_since(self, previous: Self) -> Self {
+        Self(self.0 & !previous.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DpadDirection {
     Up,
@@ -36,7 +51,7 @@ pub enum DpadDirection {
 }
 
 impl DpadDirection {
-    fn from_hat_value(hat_value: u8) -> Self {
+    const fn from_hat_value(hat_value: u8) -> Self {
         match hat_value {
             0x00 => Self::Up,
             0x01 => Self::UpRight,
@@ -60,7 +75,7 @@ pub struct StickPosition {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ControllerReport {
-    pressed_buttons: u16,
+    pressed_buttons: ButtonSet,
     pub dpad: DpadDirection,
     pub left_stick: StickPosition,
     pub right_stick: StickPosition,
@@ -69,13 +84,14 @@ pub struct ControllerReport {
 }
 
 impl ControllerReport {
+    #[must_use]
     pub fn parse(report: &[u8]) -> Option<Self> {
         if report.len() < INPUT_REPORT_LENGTH || report.first() != Some(&INPUT_REPORT_ID) {
             return None;
         }
 
         Some(Self {
-            pressed_buttons: u16::from_le_bytes([report[1], report[2]]),
+            pressed_buttons: ButtonSet(u16::from_le_bytes([report[1], report[2]])),
             dpad: DpadDirection::from_hat_value(report[3] & 0x0f),
             left_stick: StickPosition {
                 x: report[4],
@@ -90,8 +106,14 @@ impl ControllerReport {
         })
     }
 
-    pub fn is_pressed(&self, button: ControllerButton) -> bool {
-        self.pressed_buttons & button as u16 != 0
+    #[must_use]
+    pub const fn is_pressed(&self, button: ControllerButton) -> bool {
+        self.pressed_buttons.contains(button)
+    }
+
+    #[must_use]
+    pub const fn pressed_buttons(&self) -> ButtonSet {
+        self.pressed_buttons
     }
 }
 

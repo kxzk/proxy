@@ -84,9 +84,7 @@ fn adjacent_item<'a, T: PartialEq>(
     let current_index = current_item
         .and_then(|current_item| items.iter().position(|candidate| candidate == current_item));
     let target_index = match (current_index, direction) {
-        (Some(0), SequenceDirection::Previous) | (None, SequenceDirection::Previous) => {
-            items.len() - 1
-        }
+        (Some(0) | None, SequenceDirection::Previous) => items.len() - 1,
         (Some(index), SequenceDirection::Previous) => index - 1,
         (Some(index), SequenceDirection::Next) => (index + 1) % items.len(),
         (None, SequenceDirection::Next) => 0,

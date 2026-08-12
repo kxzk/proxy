@@ -91,6 +91,14 @@ cargo test
 cargo build --bin proxy
 ```
 
+Measure the safe action primitives in a release build:
+
+```sh
+cargo run --release --bin action_bench
+```
+
+The benchmark switches between Codex and Chrome. It does not post keyboard or scroll events. When the daemon exits through Control-C, it also prints median, p95, p99, and maximum HID-loop and action timings.
+
 ## How it works
 
 ```mermaid

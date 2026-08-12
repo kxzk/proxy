@@ -14,7 +14,7 @@ impl<T> PendingValue<T> {
         }
     }
 
-    pub(super) fn expected(&self) -> &T {
+    pub(super) const fn expected(&self) -> &T {
         &self.expected
     }
 

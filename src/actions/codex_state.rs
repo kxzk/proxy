@@ -54,7 +54,7 @@ pub(super) struct TaskRecord {
     pub(super) is_pinned: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct CodexGlobalState {
     pub(super) pinned_task_ids: Vec<TaskId>,
     pub(super) selected_project_id: Option<ProjectId>,
@@ -63,6 +63,8 @@ pub(super) struct CodexGlobalState {
 }
 
 pub(super) struct CodexStateStore {
+    codex_home: PathBuf,
+    database_path: PathBuf,
     connection: Connection,
     global_state_path: PathBuf,
 }
@@ -70,21 +72,42 @@ pub(super) struct CodexStateStore {
 impl CodexStateStore {
     pub(super) fn discover() -> io::Result<Self> {
         let codex_home = codex_home()?;
+        Self::discover_in(codex_home)
+    }
+
+    fn discover_in(codex_home: PathBuf) -> io::Result<Self> {
         let database_path = find_latest_state_database(&codex_home)?;
-        let connection = Connection::open_with_flags(
-            &database_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(sqlite_error)?;
+        let connection = open_state_database(&database_path)?;
         validate_thread_schema(&connection)?;
 
         Ok(Self {
+            database_path,
             connection,
             global_state_path: codex_home.join(GLOBAL_STATE_FILE_NAME),
+            codex_home,
         })
     }
 
-    pub(super) fn visible_tasks_by_recency(&self) -> io::Result<Vec<TaskRecord>> {
+    pub(super) fn visible_tasks_by_recency(&mut self) -> io::Result<Vec<TaskRecord>> {
+        match self.query_visible_tasks_by_recency() {
+            Ok(tasks) => Ok(tasks),
+            Err(initial_error) => {
+                self.rediscover_database().map_err(|rediscovery_error| {
+                    io::Error::other(format!(
+                        "Codex state query failed: {initial_error}; database rediscovery failed: {rediscovery_error}"
+                    ))
+                })?;
+                self.query_visible_tasks_by_recency().map_err(|retry_error| {
+                    io::Error::other(format!(
+                        "Codex state query failed: {initial_error}; retry against {} failed: {retry_error}",
+                        self.database_path.display()
+                    ))
+                })
+            }
+        }
+    }
+
+    fn query_visible_tasks_by_recency(&self) -> io::Result<Vec<TaskRecord>> {
         let mut statement = self
             .connection
             .prepare(VISIBLE_TASKS_QUERY)
@@ -108,10 +131,27 @@ impl CodexStateStore {
             .collect()
     }
 
+    fn rediscover_database(&mut self) -> io::Result<()> {
+        let database_path = find_latest_state_database(&self.codex_home)?;
+        let connection = open_state_database(&database_path)?;
+        validate_thread_schema(&connection)?;
+        self.database_path = database_path;
+        self.connection = connection;
+        Ok(())
+    }
+
     pub(super) fn global_state(&self) -> io::Result<CodexGlobalState> {
         let contents = fs::read_to_string(&self.global_state_path)?;
         parse_global_state(&contents)
     }
+}
+
+fn open_state_database(database_path: &Path) -> io::Result<Connection> {
+    Connection::open_with_flags(
+        database_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(sqlite_error)
 }
 
 #[derive(Deserialize)]
@@ -319,17 +359,35 @@ fn invalid_data(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> i
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
+    use std::path::Path;
 
     use rusqlite::Connection;
+    use tempfile::tempdir;
 
     use super::{
         CodexStateStore, parse_global_state, state_database_version, validate_thread_schema,
     };
 
+    fn create_state_database(path: &Path, task_id: &str) {
+        let connection = Connection::open(path).expect("state database");
+        connection
+            .execute_batch(&format!(
+                "CREATE TABLE threads (
+                    id TEXT,
+                    is_pinned INTEGER,
+                    archived INTEGER,
+                    preview TEXT,
+                    recency_at_ms INTEGER
+                );
+                INSERT INTO threads VALUES ('{task_id}', 0, 0, 'preview', 1);"
+            ))
+            .expect("thread fixture");
+    }
+
     #[test]
     #[ignore = "requires local Codex state"]
     fn validates_the_installed_codex_state_contract() {
-        let store = CodexStateStore::discover().expect("compatible Codex state store");
+        let mut store = CodexStateStore::discover().expect("compatible Codex state store");
 
         store
             .visible_tasks_by_recency()
@@ -446,5 +504,29 @@ mod tests {
         let error = validate_thread_schema(&connection).expect_err("schema must be rejected");
         assert!(error.to_string().contains("archived"));
         assert!(error.to_string().contains("recency_at_ms"));
+    }
+
+    #[test]
+    fn rediscovers_the_latest_database_after_a_query_failure() {
+        let codex_home = tempdir().expect("temporary Codex home");
+        create_state_database(
+            &codex_home.path().join("state_5.sqlite"),
+            "00000000-0000-0000-0000-000000000005",
+        );
+        let mut store =
+            CodexStateStore::discover_in(codex_home.path().to_owned()).expect("state store");
+
+        create_state_database(
+            &codex_home.path().join("state_6.sqlite"),
+            "00000000-0000-0000-0000-000000000006",
+        );
+        store.connection = Connection::open_in_memory().expect("failed connection fixture");
+
+        let tasks = store
+            .visible_tasks_by_recency()
+            .expect("query after database rediscovery");
+
+        assert_eq!(tasks[0].id.as_str(), "00000000-0000-0000-0000-000000000006");
+        assert!(store.database_path.ends_with("state_6.sqlite"));
     }
 }

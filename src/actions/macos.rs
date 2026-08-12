@@ -1,14 +1,22 @@
 use std::ffi::c_void;
 use std::io;
-use std::process::{Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "macos")]
+use objc2::rc::autoreleasepool;
+#[cfg(target_os = "macos")]
+use objc2_app_kit::NSWorkspace;
+#[cfg(target_os = "macos")]
+use objc2_foundation::{NSDate, NSRunLoop};
 
 pub(super) const CODEX_BUNDLE_IDENTIFIER: &str = "com.openai.codex";
 pub(super) const CHROME_BUNDLE_IDENTIFIER: &str = "com.google.Chrome";
 pub(super) const SLACK_BUNDLE_IDENTIFIER: &str = "com.tinyspeck.slackmacgap";
 
 const KEY_PRESS_DURATION: Duration = Duration::from_millis(12);
+const FRONTMOST_POLL_INTERVAL: Duration = Duration::from_millis(2);
 const KEY_CODE_A: u16 = 0x00;
 const KEY_CODE_S: u16 = 0x01;
 const KEY_CODE_D: u16 = 0x02;
@@ -27,7 +35,7 @@ const COMMAND_FLAG: u64 = 1 << 20;
 const HID_EVENT_TAP: u32 = 0;
 const PIXEL_SCROLL_EVENT_UNIT: u32 = 0;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct KeyboardShortcut {
     key_code: u16,
     flags: u64,
@@ -103,9 +111,15 @@ struct KeyboardEvent {
     key_down: bool,
 }
 
+struct PendingOpenProcess {
+    child: Child,
+    operation: String,
+}
+
 #[derive(Default)]
 pub(super) struct MacOsEventSink {
     dictation_hold_active: bool,
+    pending_open_processes: Vec<PendingOpenProcess>,
 }
 
 impl MacOsEventSink {
@@ -135,6 +149,69 @@ impl MacOsEventSink {
 
     pub(super) fn post_scroll(&mut self, vertical_delta: i32) -> io::Result<()> {
         post_scroll_event(vertical_delta)
+    }
+
+    pub(super) fn open_bundle(&mut self, bundle_identifier: &str) -> io::Result<()> {
+        run_open(["-b", bundle_identifier])
+    }
+
+    pub(super) fn spawn_bundle(&mut self, bundle_identifier: &str) -> io::Result<()> {
+        self.spawn_open(
+            ["-b", bundle_identifier],
+            format!("open application {bundle_identifier}"),
+        )
+    }
+
+    pub(super) fn spawn_url(&mut self, url: &str) -> io::Result<()> {
+        self.spawn_open([url], "open URL".to_owned())
+    }
+
+    pub(super) fn frontmost_bundle_id(&self) -> Option<String> {
+        frontmost_bundle_id()
+    }
+
+    pub(super) fn wait_for_frontmost(
+        &self,
+        bundle_identifier: &str,
+        deadline: Duration,
+    ) -> io::Result<()> {
+        wait_for_frontmost(bundle_identifier, deadline)
+    }
+
+    pub(super) fn reap_open_processes(&mut self) -> Vec<io::Error> {
+        let mut errors: Vec<io::Error> = Vec::new();
+        self.pending_open_processes.retain_mut(|pending_process| {
+            match pending_process.child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(status)) if status.success() => false,
+                Ok(Some(status)) => {
+                    errors.push(io::Error::other(format!(
+                        "{} exited with status {status}",
+                        pending_process.operation
+                    )));
+                    false
+                }
+                Err(error) => {
+                    errors.push(io::Error::other(format!(
+                        "could not reap {}: {error}",
+                        pending_process.operation
+                    )));
+                    false
+                }
+            }
+        });
+        errors
+    }
+
+    fn spawn_open<const ARGUMENT_COUNT: usize>(
+        &mut self,
+        arguments: [&str; ARGUMENT_COUNT],
+        operation: String,
+    ) -> io::Result<()> {
+        let child = Command::new("/usr/bin/open").args(arguments).spawn()?;
+        self.pending_open_processes
+            .push(PendingOpenProcess { child, operation });
+        Ok(())
     }
 
     fn transition_dictation_hold_with(
@@ -179,6 +256,18 @@ impl Drop for MacOsEventSink {
     }
 }
 
+fn run_open<const ARGUMENT_COUNT: usize>(arguments: [&str; ARGUMENT_COUNT]) -> io::Result<()> {
+    let status: ExitStatus = Command::new("/usr/bin/open").args(arguments).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "open exited with status {status}"
+        )))
+    }
+}
+
+#[must_use]
 pub fn accessibility_is_trusted() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -192,26 +281,70 @@ pub fn accessibility_is_trusted() -> bool {
     }
 }
 
-pub(super) fn open_bundle(bundle_identifier: &str) -> io::Result<()> {
-    run_open(["-b", bundle_identifier])
-}
+pub(super) fn frontmost_bundle_id() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        // NSWorkspace delivers frontmost-application changes through the main run loop.
+        // Drain pending notifications before reading the cached application value.
+        run_current_run_loop(Duration::ZERO);
+        autoreleasepool(|_| {
+            NSWorkspace::sharedWorkspace()
+                .frontmostApplication()?
+                .bundleIdentifier()
+                .map(|bundle_identifier| bundle_identifier.to_string())
+        })
+    }
 
-pub(super) fn open_url(url: &str) -> io::Result<()> {
-    run_open([url])
-}
-
-fn run_open<const ARGUMENT_COUNT: usize>(arguments: [&str; ARGUMENT_COUNT]) -> io::Result<()> {
-    let status: ExitStatus = Command::new("/usr/bin/open").args(arguments).status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "open exited with status {status}"
-        )))
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
     }
 }
 
-fn dictation_keyboard_events(is_pressed: bool) -> [KeyboardEvent; 4] {
+pub(super) fn wait_for_frontmost(bundle_identifier: &str, deadline: Duration) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let started_at = Instant::now();
+        loop {
+            if frontmost_bundle_id().as_deref() == Some(bundle_identifier) {
+                return Ok(());
+            }
+
+            let elapsed = started_at.elapsed();
+            if elapsed >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "application {bundle_identifier} did not become frontmost within {} ms",
+                        deadline.as_millis()
+                    ),
+                ));
+            }
+
+            let remaining = deadline.checked_sub(elapsed).unwrap_or_default();
+            run_current_run_loop(FRONTMOST_POLL_INTERVAL.min(remaining));
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (bundle_identifier, deadline);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "frontmost application checks are implemented only for macOS",
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_current_run_loop(duration: Duration) {
+    autoreleasepool(|_| {
+        let limit_date = NSDate::dateWithTimeIntervalSinceNow(duration.as_secs_f64());
+        NSRunLoop::currentRunLoop().runUntilDate(&limit_date);
+    });
+}
+
+const fn dictation_keyboard_events(is_pressed: bool) -> [KeyboardEvent; 4] {
     if is_pressed {
         [
             KeyboardEvent {
@@ -288,6 +421,8 @@ fn post_shortcut_event(shortcut: KeyboardShortcut, key_down: bool) -> io::Result
 fn post_scroll_event(vertical_delta: i32) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
+        require_accessibility_trust()?;
+
         // SAFETY: Core Graphics owns the returned event. The code checks for null, posts the
         // event, and balances the create call with CFRelease.
         unsafe {
@@ -321,6 +456,8 @@ fn post_scroll_event(vertical_delta: i32) -> io::Result<()> {
 fn post_keyboard_event(keyboard_event: KeyboardEvent) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
+        require_accessibility_trust()?;
+
         // SAFETY: Core Graphics owns the returned event. The code checks for null, posts the
         // event, and balances the create call with CFRelease.
         unsafe {
@@ -347,6 +484,18 @@ fn post_keyboard_event(keyboard_event: KeyboardEvent) -> io::Result<()> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "keyboard injection is implemented only for macOS",
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn require_accessibility_trust() -> io::Result<()> {
+    if accessibility_is_trusted() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "macOS Accessibility access is required to post keyboard and scroll events",
         ))
     }
 }

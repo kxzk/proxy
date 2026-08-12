@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use crate::controller::{ControllerButton, ControllerReport, DpadDirection};
+use crate::controller::{ButtonSet, ControllerButton, ControllerReport, DpadDirection};
 
 const TRIGGER_PRESS_THRESHOLD: u8 = 0x20;
 const TRIGGER_RELEASE_THRESHOLD: u8 = 0x08;
@@ -11,7 +11,7 @@ const PINNED_TASK_REPEAT_INTERVAL: Duration = Duration::from_millis(350);
 const CONVERSATION_SCROLL_INITIAL_REPEAT_DELAY: Duration = Duration::from_millis(80);
 const CONVERSATION_SCROLL_REPEAT_INTERVAL: Duration = Duration::from_millis(40);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum TriggerAction {
     BringCodexToFront,
     ToggleRealtimeVoice,
@@ -35,41 +35,131 @@ pub enum TriggerAction {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActionEvent {
-    Trigger(TriggerAction),
-    DictationHoldChanged { is_pressed: bool },
+    Trigger {
+        input_label: &'static str,
+        action: TriggerAction,
+    },
+    DictationHoldChanged {
+        input_label: &'static str,
+        is_pressed: bool,
+    },
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct MappedButtonState {
-    a: bool,
-    b: bool,
-    x: bool,
-    y: bool,
-    l1: bool,
-    r1: bool,
-    l4: bool,
-    r4: bool,
-    l3: bool,
-    r3: bool,
-    minus: bool,
-    plus: bool,
+impl ActionEvent {
+    #[must_use]
+    pub const fn input_label(self) -> &'static str {
+        match self {
+            Self::Trigger { input_label, .. } | Self::DictationHoldChanged { input_label, .. } => {
+                input_label
+            }
+        }
+    }
 }
 
-impl MappedButtonState {
-    fn from_report(report: &ControllerReport) -> Self {
-        Self {
-            a: report.is_pressed(ControllerButton::A),
-            b: report.is_pressed(ControllerButton::B),
-            x: report.is_pressed(ControllerButton::X),
-            y: report.is_pressed(ControllerButton::Y),
-            l1: report.is_pressed(ControllerButton::L1),
-            r1: report.is_pressed(ControllerButton::R1),
-            l4: report.is_pressed(ControllerButton::L4),
-            r4: report.is_pressed(ControllerButton::R4),
-            l3: report.is_pressed(ControllerButton::L3),
-            r3: report.is_pressed(ControllerButton::R3),
-            minus: report.is_pressed(ControllerButton::Minus),
-            plus: report.is_pressed(ControllerButton::Plus),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ButtonBinding {
+    button: ControllerButton,
+    input_label: &'static str,
+    action: TriggerAction,
+}
+
+const BUTTON_BINDINGS: [ButtonBinding; 11] = [
+    ButtonBinding {
+        button: ControllerButton::L4,
+        input_label: "L4",
+        action: TriggerAction::BringCodexToFront,
+    },
+    ButtonBinding {
+        button: ControllerButton::A,
+        input_label: "A",
+        action: TriggerAction::SubmitMessage,
+    },
+    ButtonBinding {
+        button: ControllerButton::L3,
+        input_label: "L3",
+        action: TriggerAction::OpenPinnedTask,
+    },
+    ButtonBinding {
+        button: ControllerButton::X,
+        input_label: "X",
+        action: TriggerAction::NewTask,
+    },
+    ButtonBinding {
+        button: ControllerButton::Y,
+        input_label: "Y",
+        action: TriggerAction::NewStandaloneTask,
+    },
+    ButtonBinding {
+        button: ControllerButton::L1,
+        input_label: "LB",
+        action: TriggerAction::EndRealtimeVoice,
+    },
+    ButtonBinding {
+        button: ControllerButton::R1,
+        input_label: "RB",
+        action: TriggerAction::OpenChrome,
+    },
+    ButtonBinding {
+        button: ControllerButton::R3,
+        input_label: "R3",
+        action: TriggerAction::ClearComposerText,
+    },
+    ButtonBinding {
+        button: ControllerButton::R4,
+        input_label: "R4",
+        action: TriggerAction::OpenSlack,
+    },
+    ButtonBinding {
+        button: ControllerButton::Plus,
+        input_label: "Plus",
+        action: TriggerAction::PinCurrentTask,
+    },
+    ButtonBinding {
+        button: ControllerButton::Minus,
+        input_label: "Minus",
+        action: TriggerAction::UnpinCurrentTask,
+    },
+];
+
+#[derive(Clone, Copy)]
+struct DirectionalBinding {
+    up_action: TriggerAction,
+    up_label: &'static str,
+    down_action: TriggerAction,
+    down_label: &'static str,
+}
+
+const PINNED_TASK_BINDING: DirectionalBinding = DirectionalBinding {
+    up_action: TriggerAction::PreviousPinnedTask,
+    up_label: "Left stick up",
+    down_action: TriggerAction::NextPinnedTask,
+    down_label: "Left stick down",
+};
+const CONVERSATION_SCROLL_BINDING: DirectionalBinding = DirectionalBinding {
+    up_action: TriggerAction::ScrollConversationUp,
+    up_label: "Right stick up",
+    down_action: TriggerAction::ScrollConversationDown,
+    down_label: "Right stick down",
+};
+const PROJECT_BINDING: DirectionalBinding = DirectionalBinding {
+    up_action: TriggerAction::PreviousProject,
+    up_label: "D-pad up",
+    down_action: TriggerAction::NextProject,
+    down_label: "D-pad down",
+};
+
+impl DirectionalBinding {
+    const fn event(self, direction: VerticalDirection) -> Option<ActionEvent> {
+        match direction {
+            VerticalDirection::Up => Some(ActionEvent::Trigger {
+                input_label: self.up_label,
+                action: self.up_action,
+            }),
+            VerticalDirection::Down => Some(ActionEvent::Trigger {
+                input_label: self.down_label,
+                action: self.down_action,
+            }),
+            VerticalDirection::Neutral => None,
         }
     }
 }
@@ -83,7 +173,7 @@ enum VerticalDirection {
 }
 
 impl VerticalDirection {
-    fn from_y_axis(y_axis: u8) -> Self {
+    const fn from_y_axis(y_axis: u8) -> Self {
         if y_axis <= STICK_UP_THRESHOLD {
             Self::Up
         } else if y_axis >= STICK_DOWN_THRESHOLD {
@@ -93,19 +183,11 @@ impl VerticalDirection {
         }
     }
 
-    fn from_dpad(dpad: DpadDirection) -> Self {
+    const fn from_dpad(dpad: DpadDirection) -> Self {
         match dpad {
             DpadDirection::Up => Self::Up,
             DpadDirection::Down => Self::Down,
             _ => Self::Neutral,
-        }
-    }
-
-    fn action(self, up_action: TriggerAction, down_action: TriggerAction) -> Option<TriggerAction> {
-        match self {
-            Self::Up => Some(up_action),
-            Self::Down => Some(down_action),
-            Self::Neutral => None,
         }
     }
 }
@@ -122,8 +204,7 @@ impl RepeatingVerticalInput {
         y_axis: u8,
         now: Instant,
         initial_repeat_delay: Duration,
-        up_action: TriggerAction,
-        down_action: TriggerAction,
+        binding: DirectionalBinding,
         events: &mut Vec<ActionEvent>,
     ) {
         let direction: VerticalDirection = VerticalDirection::from_y_axis(y_axis);
@@ -132,12 +213,12 @@ impl RepeatingVerticalInput {
         }
 
         self.direction = direction;
-        let Some(action) = direction.action(up_action, down_action) else {
+        let Some(event) = binding.event(direction) else {
             self.next_repeat_at = None;
             return;
         };
 
-        events.push(ActionEvent::Trigger(action));
+        events.push(event);
         self.next_repeat_at = Some(now + initial_repeat_delay);
     }
 
@@ -145,8 +226,7 @@ impl RepeatingVerticalInput {
         &mut self,
         now: Instant,
         repeat_interval: Duration,
-        up_action: TriggerAction,
-        down_action: TriggerAction,
+        binding: DirectionalBinding,
         events: &mut Vec<ActionEvent>,
     ) {
         let Some(repeat_at) = self.next_repeat_at else {
@@ -157,7 +237,7 @@ impl RepeatingVerticalInput {
             return;
         }
 
-        let Some(action) = self.direction.action(up_action, down_action) else {
+        let Some(event) = binding.event(self.direction) else {
             self.next_repeat_at = None;
             return;
         };
@@ -167,13 +247,13 @@ impl RepeatingVerticalInput {
             next_repeat_at += repeat_interval;
         }
         self.next_repeat_at = Some(next_repeat_at);
-        events.push(ActionEvent::Trigger(action));
+        events.push(event);
     }
 }
 
 #[derive(Debug, Default)]
 pub struct InputMapper {
-    previous_buttons: MappedButtonState,
+    previous_buttons: ButtonSet,
     left_trigger_active: bool,
     dpad_direction: VerticalDirection,
     left_stick: RepeatingVerticalInput,
@@ -182,93 +262,38 @@ pub struct InputMapper {
 
 impl InputMapper {
     pub fn update(&mut self, report: &ControllerReport, now: Instant) -> Vec<ActionEvent> {
-        let current_buttons: MappedButtonState = MappedButtonState::from_report(report);
+        let current_buttons: ButtonSet = report.pressed_buttons();
+        let pressed_buttons: ButtonSet = current_buttons.pressed_since(self.previous_buttons);
         let mut events: Vec<ActionEvent> = Vec::new();
 
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.l4,
-            current_buttons.l4,
-            TriggerAction::BringCodexToFront,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.a,
-            current_buttons.a,
-            TriggerAction::SubmitMessage,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.l3,
-            current_buttons.l3,
-            TriggerAction::OpenPinnedTask,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.x,
-            current_buttons.x,
-            TriggerAction::NewTask,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.y,
-            current_buttons.y,
-            TriggerAction::NewStandaloneTask,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.l1,
-            current_buttons.l1,
-            TriggerAction::EndRealtimeVoice,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.r1,
-            current_buttons.r1,
-            TriggerAction::OpenChrome,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.r3,
-            current_buttons.r3,
-            TriggerAction::ClearComposerText,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.r4,
-            current_buttons.r4,
-            TriggerAction::OpenSlack,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.plus,
-            current_buttons.plus,
-            TriggerAction::PinCurrentTask,
-        );
-        push_press_edge(
-            &mut events,
-            self.previous_buttons.minus,
-            current_buttons.minus,
-            TriggerAction::UnpinCurrentTask,
-        );
+        for binding in BUTTON_BINDINGS {
+            if pressed_buttons.contains(binding.button) {
+                events.push(ActionEvent::Trigger {
+                    input_label: binding.input_label,
+                    action: binding.action,
+                });
+            }
+        }
 
         self.update_left_trigger(report, &mut events);
-        push_dictation_edge(&mut events, self.previous_buttons.b, current_buttons.b);
+        push_dictation_edge(
+            &mut events,
+            self.previous_buttons.contains(ControllerButton::B),
+            current_buttons.contains(ControllerButton::B),
+        );
         self.update_dpad(report.dpad, &mut events);
         self.left_stick.update(
             report.left_stick.y,
             now,
             PINNED_TASK_INITIAL_REPEAT_DELAY,
-            TriggerAction::PreviousPinnedTask,
-            TriggerAction::NextPinnedTask,
+            PINNED_TASK_BINDING,
             &mut events,
         );
         self.right_stick.update(
             report.right_stick.y,
             now,
             CONVERSATION_SCROLL_INITIAL_REPEAT_DELAY,
-            TriggerAction::ScrollConversationUp,
-            TriggerAction::ScrollConversationDown,
+            CONVERSATION_SCROLL_BINDING,
             &mut events,
         );
         self.previous_buttons = current_buttons;
@@ -281,15 +306,13 @@ impl InputMapper {
         self.left_stick.push_repeat(
             now,
             PINNED_TASK_REPEAT_INTERVAL,
-            TriggerAction::PreviousPinnedTask,
-            TriggerAction::NextPinnedTask,
+            PINNED_TASK_BINDING,
             &mut events,
         );
         self.right_stick.push_repeat(
             now,
             CONVERSATION_SCROLL_REPEAT_INTERVAL,
-            TriggerAction::ScrollConversationUp,
-            TriggerAction::ScrollConversationDown,
+            CONVERSATION_SCROLL_BINDING,
             &mut events,
         );
         events
@@ -301,7 +324,10 @@ impl InputMapper {
             && (digital_flag || report.left_trigger >= TRIGGER_PRESS_THRESHOLD)
         {
             self.left_trigger_active = true;
-            events.push(ActionEvent::Trigger(TriggerAction::ToggleRealtimeVoice));
+            events.push(ActionEvent::Trigger {
+                input_label: "LT",
+                action: TriggerAction::ToggleRealtimeVoice,
+            });
         } else if self.left_trigger_active
             && !digital_flag
             && report.left_trigger <= TRIGGER_RELEASE_THRESHOLD
@@ -317,38 +343,29 @@ impl InputMapper {
         }
 
         self.dpad_direction = direction;
-        let Some(action) =
-            direction.action(TriggerAction::PreviousProject, TriggerAction::NextProject)
-        else {
+        let Some(event) = PROJECT_BINDING.event(direction) else {
             return;
         };
 
-        events.push(ActionEvent::Trigger(action));
-    }
-}
-
-fn push_press_edge(
-    events: &mut Vec<ActionEvent>,
-    was_pressed: bool,
-    is_pressed: bool,
-    action: TriggerAction,
-) {
-    if is_pressed && !was_pressed {
-        events.push(ActionEvent::Trigger(action));
+        events.push(event);
     }
 }
 
 fn push_dictation_edge(events: &mut Vec<ActionEvent>, was_pressed: bool, is_pressed: bool) {
     if is_pressed != was_pressed {
-        events.push(ActionEvent::DictationHoldChanged { is_pressed });
+        events.push(ActionEvent::DictationHoldChanged {
+            input_label: "B",
+            is_pressed,
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::time::{Duration, Instant};
 
-    use super::{ActionEvent, InputMapper, TriggerAction};
+    use super::{ActionEvent, BUTTON_BINDINGS, InputMapper, TriggerAction};
     use crate::controller::ControllerReport;
 
     const IDLE_REPORT: [u8; 10] = [0x01, 0x00, 0x00, 0x0f, 0x7f, 0x7f, 0x7f, 0x7f, 0x00, 0x00];
@@ -357,23 +374,65 @@ mod tests {
         ControllerReport::parse(&report).expect("valid report")
     }
 
+    fn trigger(input_label: &'static str, action: TriggerAction) -> ActionEvent {
+        ActionEvent::Trigger {
+            input_label,
+            action,
+        }
+    }
+
+    fn dictation_hold(is_pressed: bool) -> ActionEvent {
+        ActionEvent::DictationHoldChanged {
+            input_label: "B",
+            is_pressed,
+        }
+    }
+
+    #[test]
+    fn binding_table_has_unique_buttons_labels_and_actions() {
+        assert_eq!(
+            BUTTON_BINDINGS
+                .iter()
+                .map(|binding| binding.button)
+                .collect::<HashSet<_>>()
+                .len(),
+            BUTTON_BINDINGS.len()
+        );
+        assert_eq!(
+            BUTTON_BINDINGS
+                .iter()
+                .map(|binding| binding.input_label)
+                .collect::<HashSet<_>>()
+                .len(),
+            BUTTON_BINDINGS.len()
+        );
+        assert_eq!(
+            BUTTON_BINDINGS
+                .iter()
+                .map(|binding| binding.action)
+                .collect::<HashSet<_>>()
+                .len(),
+            BUTTON_BINDINGS.len()
+        );
+    }
+
     #[test]
     fn maps_each_digital_button_on_its_press_edge() {
-        let mappings: [(u8, u8, TriggerAction); 11] = [
-            (0x04, 0x00, TriggerAction::BringCodexToFront),
-            (0x01, 0x00, TriggerAction::SubmitMessage),
-            (0x00, 0x20, TriggerAction::OpenPinnedTask),
-            (0x08, 0x00, TriggerAction::NewTask),
-            (0x10, 0x00, TriggerAction::NewStandaloneTask),
-            (0x40, 0x00, TriggerAction::EndRealtimeVoice),
-            (0x80, 0x00, TriggerAction::OpenChrome),
-            (0x00, 0x40, TriggerAction::ClearComposerText),
-            (0x20, 0x00, TriggerAction::OpenSlack),
-            (0x00, 0x08, TriggerAction::PinCurrentTask),
-            (0x00, 0x04, TriggerAction::UnpinCurrentTask),
+        let mappings: [(u8, u8, &'static str, TriggerAction); 11] = [
+            (0x04, 0x00, "L4", TriggerAction::BringCodexToFront),
+            (0x01, 0x00, "A", TriggerAction::SubmitMessage),
+            (0x00, 0x20, "L3", TriggerAction::OpenPinnedTask),
+            (0x08, 0x00, "X", TriggerAction::NewTask),
+            (0x10, 0x00, "Y", TriggerAction::NewStandaloneTask),
+            (0x40, 0x00, "LB", TriggerAction::EndRealtimeVoice),
+            (0x80, 0x00, "RB", TriggerAction::OpenChrome),
+            (0x00, 0x40, "R3", TriggerAction::ClearComposerText),
+            (0x20, 0x00, "R4", TriggerAction::OpenSlack),
+            (0x00, 0x08, "Plus", TriggerAction::PinCurrentTask),
+            (0x00, 0x04, "Minus", TriggerAction::UnpinCurrentTask),
         ];
 
-        for (buttons_low, buttons_high, expected_action) in mappings {
+        for (buttons_low, buttons_high, input_label, expected_action) in mappings {
             let mut mapper: InputMapper = InputMapper::default();
             let now: Instant = Instant::now();
             let pressed: ControllerReport = parse_report([
@@ -391,13 +450,13 @@ mod tests {
 
             assert_eq!(
                 mapper.update(&pressed, now),
-                vec![ActionEvent::Trigger(expected_action)]
+                vec![trigger(input_label, expected_action)]
             );
             assert!(mapper.update(&pressed, now).is_empty());
             assert!(mapper.update(&parse_report(IDLE_REPORT), now).is_empty());
             assert_eq!(
                 mapper.update(&pressed, now),
-                vec![ActionEvent::Trigger(expected_action)]
+                vec![trigger(input_label, expected_action)]
             );
         }
     }
@@ -409,14 +468,11 @@ mod tests {
         let pressed: ControllerReport =
             parse_report([0x01, 0x02, 0x00, 0x0f, 0x7f, 0x7f, 0x7f, 0x7f, 0x00, 0x00]);
 
-        assert_eq!(
-            mapper.update(&pressed, now),
-            vec![ActionEvent::DictationHoldChanged { is_pressed: true }]
-        );
+        assert_eq!(mapper.update(&pressed, now), vec![dictation_hold(true)]);
         assert!(mapper.update(&pressed, now).is_empty());
         assert_eq!(
             mapper.update(&parse_report(IDLE_REPORT), now),
-            vec![ActionEvent::DictationHoldChanged { is_pressed: false }]
+            vec![dictation_hold(false)]
         );
     }
 
@@ -440,13 +496,13 @@ mod tests {
 
         assert_eq!(
             mapper.update(&pressed, now),
-            vec![ActionEvent::Trigger(TriggerAction::ToggleRealtimeVoice)]
+            vec![trigger("LT", TriggerAction::ToggleRealtimeVoice)]
         );
         assert!(mapper.update(&pressed, now).is_empty());
         assert!(mapper.update(&parse_report(IDLE_REPORT), now).is_empty());
         assert_eq!(
             mapper.update(&pressed, now),
-            vec![ActionEvent::Trigger(TriggerAction::ToggleRealtimeVoice)]
+            vec![trigger("LT", TriggerAction::ToggleRealtimeVoice)]
         );
     }
 
@@ -459,17 +515,17 @@ mod tests {
 
         assert_eq!(
             mapper.update(&stick_up, now),
-            vec![ActionEvent::Trigger(TriggerAction::PreviousPinnedTask)]
+            vec![trigger("Left stick up", TriggerAction::PreviousPinnedTask)]
         );
         assert!(mapper.tick(now + Duration::from_millis(449)).is_empty());
         assert_eq!(
             mapper.tick(now + Duration::from_millis(450)),
-            vec![ActionEvent::Trigger(TriggerAction::PreviousPinnedTask)]
+            vec![trigger("Left stick up", TriggerAction::PreviousPinnedTask)]
         );
         assert!(mapper.tick(now + Duration::from_millis(799)).is_empty());
         assert_eq!(
             mapper.tick(now + Duration::from_millis(800)),
-            vec![ActionEvent::Trigger(TriggerAction::PreviousPinnedTask)]
+            vec![trigger("Left stick up", TriggerAction::PreviousPinnedTask)]
         );
         assert!(
             mapper
@@ -490,11 +546,11 @@ mod tests {
 
         assert_eq!(
             mapper.update(&stick_up, now),
-            vec![ActionEvent::Trigger(TriggerAction::PreviousPinnedTask)]
+            vec![trigger("Left stick up", TriggerAction::PreviousPinnedTask)]
         );
         assert_eq!(
             mapper.update(&stick_down, now + Duration::from_millis(50)),
-            vec![ActionEvent::Trigger(TriggerAction::NextPinnedTask)]
+            vec![trigger("Left stick down", TriggerAction::NextPinnedTask)]
         );
     }
 
@@ -507,17 +563,26 @@ mod tests {
 
         assert_eq!(
             mapper.update(&stick_down, now),
-            vec![ActionEvent::Trigger(TriggerAction::ScrollConversationDown)]
+            vec![trigger(
+                "Right stick down",
+                TriggerAction::ScrollConversationDown
+            )]
         );
         assert!(mapper.tick(now + Duration::from_millis(79)).is_empty());
         assert_eq!(
             mapper.tick(now + Duration::from_millis(80)),
-            vec![ActionEvent::Trigger(TriggerAction::ScrollConversationDown)]
+            vec![trigger(
+                "Right stick down",
+                TriggerAction::ScrollConversationDown
+            )]
         );
         assert!(mapper.tick(now + Duration::from_millis(119)).is_empty());
         assert_eq!(
             mapper.tick(now + Duration::from_millis(120)),
-            vec![ActionEvent::Trigger(TriggerAction::ScrollConversationDown)]
+            vec![trigger(
+                "Right stick down",
+                TriggerAction::ScrollConversationDown
+            )]
         );
     }
 
@@ -534,13 +599,13 @@ mod tests {
 
         assert_eq!(
             mapper.update(&dpad_up, now),
-            vec![ActionEvent::Trigger(TriggerAction::PreviousProject)]
+            vec![trigger("D-pad up", TriggerAction::PreviousProject)]
         );
         assert!(mapper.update(&dpad_up, now).is_empty());
         assert!(mapper.update(&dpad_diagonal, now).is_empty());
         assert_eq!(
             mapper.update(&dpad_down, now),
-            vec![ActionEvent::Trigger(TriggerAction::NextProject)]
+            vec![trigger("D-pad down", TriggerAction::NextProject)]
         );
     }
 
@@ -551,13 +616,10 @@ mod tests {
         let pressed: ControllerReport =
             parse_report([0x01, 0x02, 0x00, 0x0f, 0x7f, 0x7f, 0x7f, 0x7f, 0x00, 0x00]);
 
-        assert_eq!(
-            mapper.update(&pressed, now),
-            vec![ActionEvent::DictationHoldChanged { is_pressed: true }]
-        );
+        assert_eq!(mapper.update(&pressed, now), vec![dictation_hold(true)]);
         assert_eq!(
             mapper.update(&parse_report(IDLE_REPORT), now),
-            vec![ActionEvent::DictationHoldChanged { is_pressed: false }]
+            vec![dictation_hold(false)]
         );
         assert!(mapper.update(&parse_report(IDLE_REPORT), now).is_empty());
     }
