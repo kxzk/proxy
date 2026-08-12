@@ -10,15 +10,9 @@
   into a remote for Codex.
 </p>
 
-<p align="center">
-  <a href="#controller-setup">Setup</a> ·
-  <a href="#controls">Controls</a> ·
-  <a href="#operation">Operation</a> ·
-  <a href="#development">Development</a> ·
-  <a href="#how-it-works">Architecture</a>
-</p>
-
 PROXY lets you dictate, send messages, move between tasks and projects, scroll conversations, and switch apps without reaching for the keyboard.
+
+The name PROXY comes from Starkiller's droid, PROXY, in Star Wars.
 
 ## Controller setup
 
@@ -130,6 +124,6 @@ flowchart LR
 
 ## Reference
 
-- [Measured controller report mapping](CONTROLLER_MAPPING.md)
-- [Machine-readable control mapping](controller_mappings.csv)
-- [Codex command inventory](codex_controls.md)
+- [Measured controller report mapping](data/CONTROLLER_MAPPING.md)
+- [Machine-readable control mapping](data/controller_mappings.csv)
+- [Codex command inventory](data/codex_controls.md)
