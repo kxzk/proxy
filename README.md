@@ -10,8 +10,6 @@
   into a remote for Codex.
 </p>
 
-PROXY lets you dictate, send messages, move between tasks and projects, scroll conversations, and switch apps without reaching for the keyboard.
-
 ## Controller setup
 
 > [!IMPORTANT]
