@@ -12,8 +12,6 @@
 
 PROXY lets you dictate, send messages, move between tasks and projects, scroll conversations, and switch apps without reaching for the keyboard.
 
-The name PROXY comes from Starkiller's droid, PROXY, in Star Wars.
-
 ## Controller setup
 
 > [!IMPORTANT]
